@@ -1,0 +1,6 @@
+securetask:
+  jwt:
+    secret: test-secret-only-for-unit-tests-0123456789abcdef
+  security:
+    login:
+      max-attempts: 3

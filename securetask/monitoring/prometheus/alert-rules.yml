@@ -1,0 +1,58 @@
+# Règles d'alerte (visibles dans Prometheus > Alerts)
+groups:
+  - name: securetask-availability
+    rules:
+      - alert: SecureTaskDown
+        expr: up{job="securetask"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "L'API SecureTask ne répond plus"
+          description: "La cible {{ $labels.instance }} est DOWN depuis plus d'une minute."
+
+      - alert: HighServerErrorRate
+        expr: |
+          sum(rate(http_server_requests_seconds_count{application="securetask",status=~"5.."}[5m]))
+            / clamp_min(sum(rate(http_server_requests_seconds_count{application="securetask"}[5m])), 1e-9) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Plus de 5 % de réponses 5xx"
+
+      - alert: HighHeapUsage
+        expr: |
+          sum(jvm_memory_used_bytes{application="securetask",area="heap"})
+            / sum(jvm_memory_max_bytes{application="securetask",area="heap"} > 0) > 0.9
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Mémoire heap JVM utilisée à plus de 90 %"
+
+  - name: securetask-security
+    rules:
+      # Détection d'attaque par force brute
+      - alert: BruteForceSuspected
+        expr: sum(increase(securetask_auth_login_total{outcome="failure"}[5m])) > 20
+        labels:
+          severity: warning
+        annotations:
+          summary: "Nombreux échecs de connexion (force brute possible)"
+          description: "{{ $value | humanize }} échecs de connexion sur les 5 dernières minutes."
+
+      - alert: AccountLockouts
+        expr: sum(increase(securetask_auth_lockouts_total[10m])) > 0
+        labels:
+          severity: info
+        annotations:
+          summary: "Au moins un compte a été bloqué après trop d'échecs"
+
+      - alert: UnauthorizedSpike
+        expr: sum(rate(http_server_requests_seconds_count{application="securetask",status=~"401|403"}[5m])) > 1
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Pic de requêtes non autorisées (401/403)"

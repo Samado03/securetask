@@ -1,0 +1,502 @@
+# =====================================================================
+# Pipeline DevSecOps - SecureTask
+#
+#   lint ───────────┐
+#   secrets-scan ───┤
+#   build-test ─────┼─> codeql            (SAST n°2, dépôt public)
+#                   ├─> sonarcloud        (SAST + couverture + Quality Gate)
+#                   ├─> dependency-check  (SCA : CVE des dépendances)
+#                   └─> docker-scan       (build image + smoke test + Trivy)
+#                          └─> dast       (docker compose + OWASP ZAP authentifié)
+#   dependency-review   (pull requests uniquement : nouvelles dépendances + licences)
+#   publish             (main uniquement : push Docker Hub + SBOM + signature Cosign)
+#   summary             (tableau récapitulatif de tous les contrôles)
+#
+# Secrets GitHub nécessaires (Settings > Secrets and variables > Actions) :
+#   SONAR_TOKEN, SONAR_ORGANIZATION, SONAR_PROJECT_KEY,
+#   NVD_API_KEY, DOCKERHUB_USERNAME, DOCKERHUB_TOKEN
+# =====================================================================
+name: DevSecOps Pipeline
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# Principe du moindre privilège : lecture seule par défaut, chaque job ajoute seulement ce qu'il lui faut
+permissions:
+  contents: read
+
+# Annule une exécution en cours si un nouveau commit arrive sur la même branche
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  IMAGE_NAME: securetask
+
+jobs:
+  # ------------------------------------------------------------------
+  # 1. Lint : syntaxe de la pipeline (actionlint) et bonnes pratiques du Dockerfile (Hadolint)
+  # ------------------------------------------------------------------
+  lint:
+    name: Lint (workflow + Dockerfile)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lint GitHub Actions workflows (actionlint)
+        run: |
+          bash <(curl -sSfL https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash)
+          ./actionlint -color
+      - name: Lint Dockerfile (Hadolint)
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: Dockerfile
+          config: .hadolint.yaml
+
+  # ------------------------------------------------------------------
+  # 2. Détection de secrets dans tout l'historique Git (Gitleaks)
+  # ------------------------------------------------------------------
+  secrets-scan:
+    name: Secrets scan (Gitleaks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0               # tout l'historique, pas seulement le dernier commit
+      - name: Run Gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_CONFIG: .gitleaks.toml
+      - name: Upload Gitleaks report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gitleaks-report
+          path: results.sarif
+          if-no-files-found: ignore
+
+  # ------------------------------------------------------------------
+  # 3. Compilation + tests + Coverage Gate (JaCoCo) + SBOM (CycloneDX)
+  # ------------------------------------------------------------------
+  build-test:
+    name: Build, tests & coverage gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up JDK 25
+        uses: actions/setup-java@v4
+        with:
+          java-version: '25'
+          distribution: temurin
+          cache: maven
+      # "verify" lance les 25 tests, produit le rapport JaCoCo et échoue si la couverture
+      # descend sous 80 % des lignes ou 60 % des branches (règle jacoco:check du pom.xml).
+      # Le plugin CycloneDX génère aussi le SBOM de l'application.
+      - name: Build, run tests and check coverage
+        run: mvn -B verify
+      - name: Publish test and coverage summary
+        if: always()
+        run: |
+          {
+            echo "### Tests"
+            for f in target/surefire-reports/*.txt; do sed -n '4s/^/- /p' "$f"; done
+            if [ -f target/site/jacoco/jacoco.csv ]; then
+              echo
+              echo "### Couverture (JaCoCo)"
+              awk -F, 'NR>1 {lm+=$8; lc+=$9; bm+=$6; bc+=$7}
+                END {printf "- Lignes : %.1f %%\n- Branches : %.1f %%\n", 100*lc/(lm+lc), 100*bc/(bm+bc)}' target/site/jacoco/jacoco.csv
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload test and coverage reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: |
+            target/surefire-reports/
+            target/site/jacoco/
+      - name: Upload SBOM (CycloneDX)
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom-cyclonedx
+          path: target/classes/META-INF/sbom/application.cdx.json
+      - name: Upload jar
+        uses: actions/upload-artifact@v4
+        with:
+          name: securetask-jar
+          path: target/securetask-*.jar
+          retention-days: 5
+
+  # ------------------------------------------------------------------
+  # 4. CodeQL : second moteur SAST (GitHub), résultats dans l'onglet Security
+  #    Gratuit pour les dépôts publics, ignoré automatiquement pour un dépôt privé.
+  # ------------------------------------------------------------------
+  codeql:
+    name: CodeQL (SAST)
+    runs-on: ubuntu-latest
+    needs: build-test
+    if: ${{ !github.event.repository.private }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: java-kotlin
+          build-mode: none             # analyse du code source sans compilation
+          queries: security-extended   # règles de sécurité étendues
+      - name: Analyze
+        uses: github/codeql-action/analyze@v3
+        with:
+          category: codeql-java
+
+  # ------------------------------------------------------------------
+  # 5. Analyse statique du code (SAST) + Quality Gate SonarCloud
+  # ------------------------------------------------------------------
+  sonarcloud:
+    name: SonarCloud (SAST + Quality Gate)
+    runs-on: ubuntu-latest
+    needs: build-test
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0               # historique complet : nécessaire au "new code" de Sonar
+      - name: Set up JDK 25
+        uses: actions/setup-java@v4
+        with:
+          java-version: '25'
+          distribution: temurin
+          cache: maven
+      - name: Cache SonarCloud packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.sonar/cache
+          key: ${{ runner.os }}-sonar
+      - name: Build, test and analyze
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: >
+          mvn -B verify org.sonarsource.scanner.maven:sonar-maven-plugin:sonar
+          -Dsonar.organization=${{ secrets.SONAR_ORGANIZATION }}
+          -Dsonar.projectKey=${{ secrets.SONAR_PROJECT_KEY }}
+          -Dsonar.qualitygate.wait=true
+
+  # ------------------------------------------------------------------
+  # 6. Analyse des dépendances (SCA) : CVE connues dans les librairies Maven
+  # ------------------------------------------------------------------
+  dependency-check:
+    name: OWASP Dependency-Check (SCA)
+    runs-on: ubuntu-latest
+    needs: build-test
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      security-events: write          # pour publier le SARIF dans l'onglet Security
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up JDK 25
+        uses: actions/setup-java@v4
+        with:
+          java-version: '25'
+          distribution: temurin
+          cache: maven
+      # La base NVD (~300 Mo) est mise en cache pour accélérer les exécutions suivantes
+      - name: Cache NVD database
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/owasp/dependency-check-data
+          key: ${{ runner.os }}-nvd-${{ github.run_id }}
+          restore-keys: ${{ runner.os }}-nvd-
+      - name: Run Dependency-Check
+        env:
+          NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
+        run: mvn -B org.owasp:dependency-check-maven:check
+      - name: Upload Dependency-Check report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dependency-check-report
+          path: target/dependency-check-report.*
+          if-no-files-found: ignore
+      - name: Publish SARIF to GitHub Security
+        if: ${{ always() && !github.event.repository.private && hashFiles('target/dependency-check-report.sarif') != '' }}
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: target/dependency-check-report.sarif
+          category: dependency-check
+
+  # ------------------------------------------------------------------
+  # 7. Revue des dépendances d'une pull request : vulnérabilités ET licences interdites
+  # ------------------------------------------------------------------
+  dependency-review:
+    name: Dependency review (PR - licences)
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Review new dependencies
+        uses: actions/dependency-review-action@v4
+        with:
+          fail-on-severity: high
+          # Licences "copyleft fort" incompatibles avec une distribution propriétaire
+          deny-licenses: GPL-2.0-only, GPL-3.0-only, GPL-3.0-or-later, AGPL-3.0-only, AGPL-3.0-or-later
+          comment-summary-in-pr: on-failure
+
+  # ------------------------------------------------------------------
+  # 8. Image Docker : construction, test de démarrage, scans Trivy
+  # ------------------------------------------------------------------
+  docker-scan:
+    name: Docker build, smoke test & Trivy
+    runs-on: ubuntu-latest
+    needs: [lint, secrets-scan, build-test]
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: ${{ env.IMAGE_NAME }}:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # Smoke test : l'image démarre, répond, et ne tourne pas en root
+      - name: Smoke test container
+        run: |
+          docker run -d --name smoke -p 8080:8080 "$IMAGE_NAME:$GITHUB_SHA"
+          for _ in $(seq 1 30); do
+            curl -sf http://localhost:8080/actuator/health > /dev/null && break
+            sleep 2
+          done
+          curl -sf http://localhost:8080/actuator/health | grep -q '"UP"'
+          echo "Health : UP"
+          code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/api/tasks)
+          [ "$code" = "401" ] || { echo "Attendu 401 sans jeton, obtenu $code"; exit 1; }
+          echo "Route protégée sans jeton : 401"
+          uid=$(docker exec smoke id -u)
+          [ "$uid" != "0" ] || { echo "Le conteneur tourne en root !"; exit 1; }
+          echo "Utilisateur du conteneur : UID $uid (non-root)"
+      - name: Smoke test logs
+        if: always()
+        run: |
+          docker logs smoke 2>&1 | tail -n 50
+          docker rm -f smoke || true
+
+      # Scan IaC : mauvaises configurations du Dockerfile
+      - name: Trivy config scan (Dockerfile)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: config
+          scan-ref: .
+          format: table
+          exit-code: '1'
+          severity: CRITICAL,HIGH
+
+      # Scan de l'image : affichage lisible dans les logs (non bloquant)
+      - name: Trivy image scan (table)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ${{ env.IMAGE_NAME }}:${{ github.sha }}
+          format: table
+          exit-code: '0'
+          severity: CRITICAL,HIGH,MEDIUM
+          trivyignores: .trivyignore
+
+      # Même scan : rapport SARIF + échec si CVE CRITICAL/HIGH ayant un correctif disponible
+      - name: Trivy image scan (SARIF, bloquant)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ${{ env.IMAGE_NAME }}:${{ github.sha }}
+          format: sarif
+          output: trivy-image.sarif
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: CRITICAL,HIGH
+          trivyignores: .trivyignore
+
+      - name: Upload Trivy report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-report
+          path: trivy-image.sarif
+          if-no-files-found: ignore
+      - name: Publish Trivy SARIF to GitHub Security
+        if: ${{ always() && !github.event.repository.private && hashFiles('trivy-image.sarif') != '' }}
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: trivy-image.sarif
+          category: trivy-image
+
+  # ------------------------------------------------------------------
+  # 9. DAST : l'application tourne réellement (docker compose) et OWASP ZAP l'attaque
+  # ------------------------------------------------------------------
+  dast:
+    name: DAST (OWASP ZAP)
+    runs-on: ubuntu-latest
+    needs: docker-scan
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      # Secrets éphémères générés pour ce test uniquement (jamais stockés)
+      - name: Create ephemeral .env
+        run: |
+          cp .env.example .env
+          sed -i "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$(openssl rand -hex 16)|" .env
+          sed -i "s|^JWT_SECRET=.*|JWT_SECRET=$(openssl rand -base64 48 | tr -d '\n')|" .env
+          sed -i "s|^GRAFANA_ADMIN_PASSWORD=.*|GRAFANA_ADMIN_PASSWORD=$(openssl rand -hex 16)|" .env
+          sed -i "s|^ADMIN_PASSWORD=.*|ADMIN_PASSWORD=|" .env
+
+      - name: Start application stack
+        run: docker compose up -d --build --wait db app
+
+      - name: Create a test user and get a JWT
+        id: auth
+        run: |
+          PASS="Zap$(openssl rand -hex 8)A1"
+          curl -sf -X POST http://localhost:8080/api/auth/register -H 'Content-Type: application/json' \
+            -d "{\"username\":\"zapuser\",\"email\":\"zap@example.com\",\"password\":\"$PASS\"}"
+          TOKEN=$(curl -sf -X POST http://localhost:8080/api/auth/login -H 'Content-Type: application/json' \
+            -d "{\"username\":\"zapuser\",\"password\":\"$PASS\"}" | jq -r .accessToken)
+          echo "::add-mask::$TOKEN"
+          echo "token=$TOKEN" >> "$GITHUB_OUTPUT"
+
+      # ZAP importe la spécification OpenAPI et teste chaque endpoint (avec le jeton => scan authentifié)
+      - name: OWASP ZAP API scan
+        env:
+          ZAP_AUTH_HEADER_VALUE: Bearer ${{ steps.auth.outputs.token }}
+        run: |
+          mkdir -p zap && chmod 777 zap
+          cp .zap/rules.tsv zap/rules.tsv
+          # -I : les simples avertissements ne font pas échouer ; les règles FAIL de rules.tsv restent bloquantes
+          docker run --rm --network host -v "$PWD/zap:/zap/wrk:rw" \
+            -e ZAP_AUTH_HEADER_VALUE \
+            zaproxy/zap-stable zap-api-scan.py \
+            -t http://localhost:8080/v3/api-docs -f openapi \
+            -c rules.tsv -r zap-report.html -J zap-report.json -w zap-report.md -I
+      - name: Publish ZAP summary
+        if: always()
+        run: if [ -f zap/zap-report.md ]; then cat zap/zap-report.md >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - name: Upload ZAP report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zap-report
+          path: zap/zap-report.*
+          if-no-files-found: ignore
+
+      - name: Application logs
+        if: always()
+        run: docker compose logs app | tail -n 200
+
+      - name: Stop stack
+        if: always()
+        run: docker compose down -v
+
+  # ------------------------------------------------------------------
+  # 10. Publication : image poussée, SBOM attachée, image signée (Cosign keyless)
+  #     Uniquement sur un push vers main, si tous les contrôles sont verts.
+  # ------------------------------------------------------------------
+  publish:
+    name: Publish & sign image
+    runs-on: ubuntu-latest
+    needs: [sonarcloud, dependency-check, docker-scan, dast, codeql]
+    # codeql est ignoré (skipped) pour un dépôt privé : on l'accepte
+    if: >-
+      ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+      && needs.sonarcloud.result == 'success' && needs.dependency-check.result == 'success'
+      && needs.docker-scan.result == 'success' && needs.dast.result == 'success'
+      && (needs.codeql.result == 'success' || needs.codeql.result == 'skipped') }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write                  # jeton OIDC pour la signature Cosign "keyless"
+    env:
+      REPOSITORY: docker.io/${{ secrets.DOCKERHUB_USERNAME }}/securetask
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Build and push
+        id: push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ env.REPOSITORY }}:latest
+            ${{ env.REPOSITORY }}:${{ github.sha }}
+          cache-from: type=gha
+          provenance: mode=max         # attestation de provenance (SLSA) : qui a construit l'image et comment
+          sbom: true                   # SBOM attachée à l'image dans le registre
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@v3
+      # Signature sans clé à gérer : Cosign utilise l'identité OIDC du workflow GitHub (Sigstore)
+      - name: Sign image
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: cosign sign --yes "$REPOSITORY@$DIGEST"
+      - name: Verify signature
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          cosign verify "$REPOSITORY@$DIGEST" \
+            --certificate-identity-regexp "^https://github.com/${GITHUB_REPOSITORY}/.github/workflows/" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
+          {
+            echo "### Image publiée et signée"
+            echo "- Image : \`$REPOSITORY@$DIGEST\`"
+            echo "- Tags : \`latest\`, \`$GITHUB_SHA\`"
+            echo "- Signature Cosign vérifiée"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # ------------------------------------------------------------------
+  # 11. Récapitulatif : un tableau des résultats de chaque contrôle
+  # ------------------------------------------------------------------
+  summary:
+    name: Security summary
+    runs-on: ubuntu-latest
+    if: always()
+    needs: [lint, secrets-scan, build-test, codeql, sonarcloud, dependency-check, dependency-review, docker-scan, dast, publish]
+    steps:
+      - name: Write summary
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          {
+            echo "## Récapitulatif DevSecOps"
+            echo
+            echo "| Contrôle | Résultat |"
+            echo "|---|---|"
+            echo "$RESULTS" | jq -r 'to_entries[] | "| \(.key) | \(if .value.result == "success" then "✅ success" elif .value.result == "skipped" then "⏭️ skipped" else "❌ \(.value.result)" end) |"'
+          } >> "$GITHUB_STEP_SUMMARY"
+          # La pipeline échoue si un contrôle a échoué
+          if echo "$RESULTS" | jq -e 'to_entries | map(.value.result) | any(. == "failure" or . == "cancelled")' > /dev/null; then
+            exit 1
+          fi

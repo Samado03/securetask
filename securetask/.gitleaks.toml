@@ -1,0 +1,16 @@
+# Configuration Gitleaks : règles par défaut + exceptions justifiées
+title = "SecureTask gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Faux positifs connus : valeurs factices utilisées uniquement par les tests"
+paths = [
+  # clé JWT de test (n'est utilisée qu'avec le profil Spring "test")
+  '''src/test/resources/application-test\.yml''',
+  # jeton JWT volontairement falsifié pour tester le rejet des signatures invalides
+  '''src/test/java/com/example/securetask/auth/AuthControllerTest\.java''',
+  # fichier modèle : uniquement des valeurs "change-me"
+  '''\.env\.example''',
+]

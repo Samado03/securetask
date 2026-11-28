@@ -1,0 +1,10 @@
+# Chargement automatique des dashboards du dossier /var/lib/grafana/dashboards
+apiVersion: 1
+providers:
+  - name: securetask
+    folder: SecureTask
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    options:
+      path: /var/lib/grafana/dashboards

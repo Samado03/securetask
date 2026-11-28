@@ -1,0 +1,18 @@
+# Règles OWASP ZAP (zap-api-scan.py -c rules.tsv)
+# Format : ID<TAB>ACTION<TAB>description   ACTION = IGNORE | WARN | FAIL
+# FAIL = la pipeline échoue si la vulnérabilité est détectée.
+40018	FAIL	SQL Injection
+40019	FAIL	SQL Injection - MySQL
+40022	FAIL	SQL Injection - PostgreSQL
+40012	FAIL	Cross Site Scripting (Reflected)
+40014	FAIL	Cross Site Scripting (Persistent)
+90019	FAIL	Server Side Code Injection
+90020	FAIL	Remote OS Command Injection
+6	FAIL	Path Traversal
+7	FAIL	Remote File Inclusion
+90023	FAIL	XML External Entity Attack
+40009	FAIL	Server Side Include
+10098	WARN	Cross-Domain Misconfiguration
+10055	WARN	CSP: style-src unsafe-inline (nécessaire pour Swagger UI)
+10049	IGNORE	Non-storable content (réponses API volontairement non mises en cache)
+10035	IGNORE	Strict-Transport-Security absent : HSTS n'est envoyé qu'en HTTPS (TLS géré par le reverse proxy en production)

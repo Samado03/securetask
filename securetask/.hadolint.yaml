@@ -1,0 +1,3 @@
+# Configuration Hadolint (linter du Dockerfile), utilisée par le job "lint" de la pipeline
+# Seules les erreurs bloquent la pipeline ; les avertissements sont affichés dans les logs.
+failure-threshold: error

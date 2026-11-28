@@ -1,0 +1,3 @@
+# Exceptions Trivy (une CVE par ligne). Chaque exception doit être justifiée et datée.
+# Exemple :
+# CVE-2099-00000   # faux positif : la fonction vulnérable n'est pas utilisée (revu le 2026-11-26)

@@ -1,0 +1,102 @@
+# =====================================================================
+# SecureTask API - configuration commune
+# Profil par défaut ("dev") : base H2 en mémoire, aucun prérequis.
+# Profil "prod" (docker-compose) : PostgreSQL + port de gestion séparé.
+# Tous les secrets viennent de variables d'environnement (jamais dans Git).
+# =====================================================================
+spring:
+  application:
+    name: securetask
+  datasource:
+    url: jdbc:h2:mem:securetask;DB_CLOSE_DELAY=-1
+    username: sa
+    password: ""
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate        # le schéma est géré par Flyway, Hibernate se contente de le vérifier
+  flyway:
+    enabled: true
+  jackson:
+    default-property-inclusion: non_null
+
+server:
+  port: 8080
+  error:
+    include-stacktrace: never   # pas de fuite d'information dans les erreurs
+    include-message: never
+  # N'annonce pas la version du serveur
+  server-header: ""
+
+securetask:
+  jwt:
+    secret: ${JWT_SECRET:}       # vide en dev => clé aléatoire générée au démarrage
+    issuer: securetask
+    validity: ${JWT_VALIDITY:15m}
+  admin:
+    username: ${ADMIN_USERNAME:admin}
+    email: ${ADMIN_EMAIL:admin@securetask.local}
+    password: ${ADMIN_PASSWORD:}
+  security:
+    login:
+      max-attempts: 5
+      lock-duration: 15m
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:}
+
+# --- Supervision (TP4), version durcie ---
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus   # uniquement le nécessaire (pas env, beans, heapdump...)
+  endpoint:
+    health:
+      show-details: never
+      probes:
+        enabled: true                     # /actuator/health/liveness et /readiness
+    prometheus:
+      access: unrestricted
+  metrics:
+    tags:
+      application: ${spring.application.name}
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true        # histogrammes => latence p95/p99 dans Grafana
+  info:
+    env:
+      enabled: true
+
+info:
+  app:
+    name: SecureTask API
+    version: "@project.version@"
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+
+logging:
+  level:
+    root: INFO
+
+---
+# =====================================================================
+# Profil prod : activé dans docker-compose avec SPRING_PROFILES_ACTIVE=prod
+# =====================================================================
+spring:
+  config:
+    activate:
+      on-profile: prod
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://db:5432/securetask}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+
+securetask:
+  jwt:
+    secret: ${JWT_SECRET}                 # obligatoire en prod : l'application refuse de démarrer sans
+
+management:
+  server:
+    port: 8081                            # port de gestion séparé, non publié hors du réseau Docker
