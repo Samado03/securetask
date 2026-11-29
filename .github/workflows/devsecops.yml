@@ -304,7 +304,7 @@ jobs:
 
       # Scan IaC : mauvaises configurations du Dockerfile
       - name: Trivy config scan (Dockerfile)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: config
           scan-ref: .
@@ -314,7 +314,7 @@ jobs:
 
       # Scan de l'image : affichage lisible dans les logs (non bloquant)
       - name: Trivy image scan (table)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: ${{ env.IMAGE_NAME }}:${{ github.sha }}
           format: table
@@ -324,7 +324,7 @@ jobs:
 
       # Même scan : rapport SARIF + échec si CVE CRITICAL/HIGH ayant un correctif disponible
       - name: Trivy image scan (SARIF, bloquant)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: ${{ env.IMAGE_NAME }}:${{ github.sha }}
           format: sarif
