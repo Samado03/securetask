@@ -22,7 +22,7 @@
         <java.version>25</java.version>
         <springdoc.version>3.2.1</springdoc.version>
         <jacoco.version>0.8.14</jacoco.version>
-        <dependency-check.version>12.2.2</dependency-check.version>
+        <dependency-check.version>13.0.0</dependency-check.version>
         <!-- Seuils minimaux de couverture : le build échoue en dessous (Coverage Gate) -->
         <coverage.line.minimum>0.80</coverage.line.minimum>
         <coverage.branch.minimum>0.60</coverage.branch.minimum>
