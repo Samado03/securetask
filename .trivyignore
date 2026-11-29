@@ -1,10 +1,3 @@
 # Exceptions Trivy (une CVE par ligne). Chaque exception doit être justifiée et datée.
 # Exemple :
 # CVE-2099-00000   # faux positif : la fonction vulnérable n'est pas utilisée (revu le 2026-11-26)
-
-# spring-webmvc 6.2.19 : correctif disponible uniquement en Spring Framework 7 (Spring Boot 4).
-# L'API est une API REST JSON pure : aucune vue XSLT (XsltView), aucun Server-Sent Events (SseEmitter),
-# aucun rendu de vue. Les chemins de code vulnérables ne sont pas atteignables. (revu le 2026-11-29)
-# À retirer lors de la migration vers Spring Boot 4.
-CVE-2026-47884   # RCE via XsltView : XsltView non utilisé
-CVE-2026-47890   # corruption de flux SSE avec vues : SSE non utilisé

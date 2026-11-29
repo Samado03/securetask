@@ -3,8 +3,8 @@ package com.example.securetask;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -32,7 +32,7 @@ public final class TestSupport {
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
         JsonNode node = json.readTree(body);
-        return node.get("accessToken").asText();
+        return node.get("accessToken").asString();
     }
 
     public static String registerAndLogin(MockMvc mvc, ObjectMapper json, String username) throws Exception {

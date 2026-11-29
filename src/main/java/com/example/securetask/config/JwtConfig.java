@@ -25,6 +25,7 @@ public class JwtConfig {
 
     private static final Logger log = LoggerFactory.getLogger(JwtConfig.class);
     private static final int MIN_SECRET_LENGTH = 32;
+    private static final SecureRandom RANDOM = new SecureRandom();
 
     private final JwtProperties properties;
 
@@ -40,7 +41,7 @@ public class JwtConfig {
             // (les jetons deviennent invalides à chaque redémarrage, ce qui est acceptable en dev).
             log.warn("JWT_SECRET non défini : génération d'une clé aléatoire (à utiliser uniquement en développement)");
             byte[] random = new byte[64];
-            new SecureRandom().nextBytes(random);
+            RANDOM.nextBytes(random);
             return new SecretKeySpec(random, "HmacSHA256");
         }
         if (secret.length() < MIN_SECRET_LENGTH) {

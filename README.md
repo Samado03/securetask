@@ -1,6 +1,6 @@
 # SecureTask API : projet final DevSecOps
 
-SecureTask est une **API REST sécurisée de gestion de tâches** (Spring Boot 3.5, Java 25). Chaque utilisateur crée un compte, se connecte et obtient un jeton **JWT**, puis gère ses propres tâches. Un administrateur a accès à des statistiques globales.
+SecureTask est une **API REST sécurisée de gestion de tâches** (Spring Boot 4.2, Java 25). Chaque utilisateur crée un compte, se connecte et obtient un jeton **JWT**, puis gère ses propres tâches. Un administrateur a accès à des statistiques globales.
 
 > 📘 **Beginner? / Débutant ?** English: [BEGINNER_GUIDE.md](BEGINNER_GUIDE.md). Français : commencez par le [guide pas à pas](GUIDE_DEBUTANT.md) : notions, installation, comptes et secrets, explication détaillée des 11 jobs, supervision, dépannage et questions d'oral.
 

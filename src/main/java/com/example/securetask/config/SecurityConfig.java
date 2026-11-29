@@ -2,7 +2,7 @@ package com.example.securetask.config;
 
 import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.actuate.autoconfigure.security.servlet.EndpointRequest;
+import org.springframework.boot.security.autoconfigure.actuate.web.servlet.EndpointRequest;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -38,7 +38,7 @@ public class SecurityConfig {
         http
             // CSRF désactivé volontairement : l'API est stateless et n'utilise pas de cookie de session.
             // Le jeton est envoyé dans l'en-tête Authorization, qu'un site tiers ne peut pas forger.
-            .csrf(AbstractHttpConfigurer::disable)
+            .csrf(AbstractHttpConfigurer::disable) // NOSONAR java:S4502 : API stateless, JWT en en-tête Authorization, aucun cookie de session
             .cors(cors -> { })
             .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> auth
