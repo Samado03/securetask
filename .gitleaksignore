@@ -1,0 +1,5 @@
+# Exceptions Gitleaks par empreinte (commit:fichier:règle:ligne). Chaque entrée doit être justifiée.
+# Gitleaks analyse tout l'historique : une valeur factice déjà commitée reste visible, d'où l'exception ciblée.
+
+# Faux positif : chaîne factice de test JwtConfigTest (pas un secret), remplacée par "x".repeat(40) au commit suivant (revu le 2026-11-29)
+621aba86da34f62386cc74603b43aba504c4d8df:src/test/java/com/example/securetask/config/JwtConfigTest.java:generic-api-key:29

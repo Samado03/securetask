@@ -26,7 +26,7 @@ class JwtConfigTest {
 
     @Test
     void usesConfiguredSecret() {
-        String secret = "a-very-long-secret-of-at-least-32-characters";
+        String secret = "x".repeat(40); // valeur factice de test
 
         assertThat(keyFor(secret).getEncoded()).isEqualTo(secret.getBytes(StandardCharsets.UTF_8));
     }
