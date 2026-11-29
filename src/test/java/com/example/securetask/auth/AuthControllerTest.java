@@ -145,6 +145,25 @@ class AuthControllerTest {
     }
 
     @Test
+    void validationMessagesAreAlwaysInFrench() throws Exception {
+        // Même avec un navigateur en anglais, les messages par défaut (@Size) sont en français
+        mvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON)
+                        .header("Accept-Language", "en-US")
+                        .content("{\"username\":\"bob\",\"email\":\"bob@example.com\",\"password\":\"weak\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.password").value(containsString("la taille doit")))
+                .andExpect(jsonPath("$.errors.password").value(not(containsString("must"))));
+    }
+
+    @Test
+    void homePageDoesNotAdvertiseActuator() throws Exception {
+        mvc.perform(get("/"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.documentation").value("/swagger-ui.html"))
+                .andExpect(jsonPath("$.health").doesNotExist());
+    }
+
+    @Test
     void sensitiveActuatorEndpointsAreNotExposed() throws Exception {
         mvc.perform(get("/actuator/health")).andExpect(status().isOk());
         mvc.perform(get("/actuator/prometheus")).andExpect(status().isOk());

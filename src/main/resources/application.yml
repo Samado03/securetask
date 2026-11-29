@@ -19,6 +19,11 @@ spring:
     enabled: true
   jackson:
     default-property-inclusion: non_null
+  # Langue fixe : tous les messages de validation (y compris ceux par défaut de Bean Validation,
+  # ex. @Size) sont en français, quel que soit l'en-tête Accept-Language ou la locale du conteneur
+  web:
+    locale: fr
+    locale-resolver: fixed
 
 server:
   port: 8080
