@@ -1,4 +1,5 @@
 # Dependabot : propose automatiquement des PR de mise à jour (correctifs de sécurité inclus)
+# Les mises à jour sont regroupées (une PR par écosystème) pour limiter le nombre de PR à revoir.
 version: 2
 updates:
   - package-ecosystem: maven
@@ -6,6 +7,9 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    groups:
+      maven-minor-patch:
+        update-types: [minor, patch]
   - package-ecosystem: docker
     directory: /
     schedule:
@@ -14,3 +18,6 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    groups:
+      github-actions:
+        patterns: ["*"]
